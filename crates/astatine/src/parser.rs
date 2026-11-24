@@ -10,7 +10,7 @@ use miette::IntoDiagnostic;
 
 use crate::{
     lexer::Lexer,
-    operators::InfixOperator,
+    operators::{InfixOperator, PostLhsOp, PrefixOperator},
     span::Span,
     syntax::{
         Expression, FunctionNode, FunctionParameter, Keyword, Node, Token, TokenKind, TryAsErr,
@@ -72,7 +72,7 @@ impl Parser {
                     Keyword::Define => self.parse_function()?,
                     _ => todo!(),
                 },
-                tok => todo!("{self:#?}"),
+                _ => todo!("{self:#?}"),
             };
 
             nodes.push(node);
@@ -219,6 +219,13 @@ impl Parser {
                 self.next_ok()?.kind().try_as_right_paren()?;
                 expr
             }
+            TokenKind::Minus => {
+                let op = PrefixOperator::Negate;
+                Expression::PrefixOp {
+                    op,
+                    expr: Box::new(self.parse_expression(op.binding_power())?),
+                }
+            }
             TokenKind::RightParen => panic!("Unexpected right paren"),
             TokenKind::Semicolon => panic!("Unexpected semicolon"),
             TokenKind::StringLiteral(lit) => Expression::StringLiteral(lit),
@@ -227,25 +234,38 @@ impl Parser {
 
         loop {
             let op = match self.peek_ok()?.kind() {
-                TokenKind::Asterisk => InfixOperator::Mul,
-                TokenKind::Minus => InfixOperator::Sub,
-                TokenKind::Plus => InfixOperator::Add,
-                TokenKind::Slash => InfixOperator::Div,
+                TokenKind::Asterisk => PostLhsOp::Infix(InfixOperator::Mul),
+                TokenKind::Minus => PostLhsOp::Infix(InfixOperator::Sub),
+                TokenKind::Plus => PostLhsOp::Infix(InfixOperator::Add),
+                TokenKind::Slash => PostLhsOp::Infix(InfixOperator::Div),
                 TokenKind::Semicolon | TokenKind::RightParen => return Ok(lhs),
+                TokenKind::LeftSquare => {
+                    let index = self.parse_expression(0)?;
+                    self.next_ok()?.kind().try_as_right_square()?;
+
+                    lhs = Expression::Index {
+                        target: Box::new(lhs),
+                        index: Box::new(self.parse_expression(min_binding_power)),
+                    }
+                }
                 _ => todo!("{self:#?}"),
             };
-
-            println!("Now: {:?}", self.peek());
 
             let bp = op.binding_power();
 
             if bp > min_binding_power {
                 self.next();
 
-                lhs = Expression::InfixOp {
-                    lhs: Box::new(lhs),
-                    op,
-                    rhs: Box::new(self.parse_expression(bp)?),
+                lhs = match op {
+                    PostLhsOp::Infix(op) => Expression::InfixOp {
+                        lhs: Box::new(lhs),
+                        op,
+                        rhs: Box::new(self.parse_expression(bp)?),
+                    },
+                    PostLhsOp::Postfix(op) => Expression::PostfixOp {
+                        expr: Box::new(lhs),
+                        op,
+                    },
                 };
             } else {
                 return Ok(lhs);

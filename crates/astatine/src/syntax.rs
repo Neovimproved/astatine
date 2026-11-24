@@ -173,9 +173,20 @@ pub enum Expression {
         rhs: Box<Expression>,
     },
 
-    PrefixOp(PrefixOperator, Box<Expression>),
+    PrefixOp {
+        op: PrefixOperator,
+        expr: Box<Expression>,
+    },
 
-    PostfixOp(Box<Expression>, PostfixOperator),
+    PostfixOp {
+        expr: Box<Expression>,
+        op: PostfixOperator,
+    },
+
+    Index {
+        target: Box<Expression>,
+        index: Box<Expression>,
+    },
 }
 
 impl Expression {
@@ -187,14 +198,30 @@ impl Expression {
             Expression::Identifier(_) => todo!(),
             Expression::IntegerLiteral(num) => num as f64,
             Expression::StringLiteral(_) => todo!(),
-            Expression::InfixOp { lhs, op, rhs } => match op {
-                InfixOperator::Add => lhs.try_evaluate() + rhs.try_evaluate(),
-                InfixOperator::Sub => lhs.try_evaluate() - rhs.try_evaluate(),
-                InfixOperator::Mul => lhs.try_evaluate() * rhs.try_evaluate(),
-                InfixOperator::Div => lhs.try_evaluate() / rhs.try_evaluate(),
+            Expression::InfixOp { lhs, op, rhs } => {
+                let (lhs, rhs) = (lhs.try_evaluate(), rhs.try_evaluate());
+                let (lhs_bits, rhs_bits) = (lhs.to_bits(), rhs.to_bits());
+
+                match op {
+                    InfixOperator::Add => lhs + rhs,
+                    InfixOperator::Sub => lhs - rhs,
+                    InfixOperator::Mul => lhs * rhs,
+                    InfixOperator::Div => lhs / rhs,
+                    InfixOperator::BitwiseLShift => (lhs_bits << rhs_bits) as f64,
+                    InfixOperator::BitwiseRShift => (lhs_bits >> rhs_bits) as f64,
+                    InfixOperator::BitwiseAnd => (lhs_bits & rhs_bits) as f64,
+                    InfixOperator::BitwiseXor => (lhs_bits ^ rhs_bits) as f64,
+                    InfixOperator::BitwiseOr => (lhs_bits | rhs_bits) as f64,
+                }
+            }
+            Expression::PrefixOp { op, expr } => match op {
+                PrefixOperator::BitwiseNot => !expr.try_evaluate().to_bits() as f64,
+                PrefixOperator::Deref => todo!(),
+                PrefixOperator::AddressOf => todo!(),
+                PrefixOperator::LogicalNot => todo!(),
+                PrefixOperator::Negate => -expr.try_evaluate(),
             },
-            Expression::PrefixOp(prefix_operator, expression) => todo!(),
-            Expression::PostfixOp(expression, postfix_operator) => todo!(),
+            Expression::PostfixOp { expr: _, op: _ } => todo!(),
         }
     }
 }
@@ -217,19 +244,25 @@ mod test {
 
     use crate::syntax::Expression;
 
-    macro_rules! express {
+    macro_rules! test_expr {
         ($expr:expr) => {{
-            let s = stringify!($expr);
-            ($expr, s)
+            let string = stringify!($expr);
+            let expr =
+                Expression::from_str(&format!("{string};")).expect("Failed to parse expression");
+
+            assert_eq!(expr.try_evaluate(), ($expr));
         }};
     }
 
     #[test]
+    fn token_parsing() {
+        let expr = Expression::from_str("my_list[1]");
+    }
+
+    #[test]
     fn expression_evaluation() {
-        let (expected, string) = express!(5.0 * (1.0 + 5.0) / 3.0);
-
-        let expr = Expression::from_str(&format!("{string};")).expect("Failed to parse expression");
-
-        assert_eq!(expr.try_evaluate(), expected);
+        test_expr!(5.0 * (1.0 + 5.0) / 3.0);
+        test_expr!(1.0 + 9.0 / 5.0);
+        test_expr!(-6.9 - (7.2 - 1.2 * 8.0));
     }
 }

@@ -3,38 +3,51 @@ use astatine_derive::PoweredEnum;
 use derive_more::TryInto;
 
 #[derive(Debug)]
-pub enum Operator {
+pub enum PostLhsOp {
     Infix(InfixOperator),
-    Prefix(PrefixOperator),
     Postfix(PostfixOperator),
 }
 
-impl Operator {
+impl PostLhsOp {
     pub fn binding_power(&self) -> usize {
         match self {
-            Operator::Infix(infix_operator) => infix_operator.binding_power(),
-            Operator::Prefix(prefix_operator) => prefix_operator.binding_power(),
-            Operator::Postfix(postfix_operator) => postfix_operator.binding_power(),
+            PostLhsOp::Infix(infix_operator) => infix_operator.binding_power(),
+            PostLhsOp::Postfix(postfix_operator) => postfix_operator.binding_power(),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PoweredEnum, TryInto)]
 pub enum InfixOperator {
+    #[power = 10]
+    Mul,
+
+    #[power = 10]
+    Div,
+
     #[power = 9]
     Add,
 
     #[power = 9]
     Sub,
 
-    #[power = 10]
-    Mul,
+    #[power = 7]
+    BitwiseLShift,
 
-    #[power = 10]
-    Div,
+    #[power = 7]
+    BitwiseRShift,
+
+    #[power = 6]
+    BitwiseAnd,
+
+    #[power = 5]
+    BitwiseXor,
+
+    #[power = 4]
+    BitwiseOr,
 }
 
-#[derive(Debug, PoweredEnum)]
+#[derive(Clone, Copy, Debug, PoweredEnum)]
 pub enum PrefixOperator {
     #[power = 20]
     BitwiseNot,
@@ -52,8 +65,11 @@ pub enum PrefixOperator {
     Negate,
 }
 
-#[derive(Debug, PoweredEnum)]
+#[derive(Clone, Copy, Debug, PoweredEnum)]
 pub enum PostfixOperator {
+    #[power = 19]
+    As,
+
     #[power = 21]
     Call,
 
