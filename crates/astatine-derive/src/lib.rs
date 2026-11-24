@@ -7,6 +7,22 @@ use syn::{
     Variant, parse_macro_input, punctuated::Punctuated,
 };
 
+#[allow(dead_code)]
+fn dbg_thing(thing: impl Debug) -> String {
+    let s = format!("{thing:#?}");
+
+    let mut accumulated = s.lines().fold(String::new(), |mut acc, line| {
+        let whitespace_end = line.chars().take_while(|ch| *ch == ' ').count();
+        acc.push_str(&line[whitespace_end / 2..]);
+        acc.push('\n');
+        acc
+    });
+
+    accumulated.pop();
+
+    accumulated
+}
+
 fn set_err_with_meta_list(error: &mut Option<(Path, TokenStream)>, meta_list: MetaList) {
     if error.is_some() {
         panic!("You can only use the error attribute once on an enum");
@@ -72,7 +88,11 @@ fn to_snake_case(s: &str) -> String {
         })
 }
 
-fn try_as_variant(variant: Variant, error_type: &Path, error_variant: &TokenStream) -> TokenStream {
+fn variant_to_stream(
+    variant: Variant,
+    error_type: &Path,
+    error_variant: &TokenStream,
+) -> TokenStream {
     let ident = variant.ident;
     let variant_string = ident.to_string();
 
@@ -97,9 +117,10 @@ fn try_as_variant(variant: Variant, error_type: &Path, error_variant: &TokenStre
             };
 
             let body = quote! {
-                match self {
-                    Self::#ident { #( #variables ),* } => Ok(( #( #return_values ),* )),
-                    _ => Err(#error_variant(stringify!(#spaced_name))),
+                if let Self::#ident { #( #variables ),* } = self {
+                    Ok(( #( #return_values ),* ))
+                } else {
+                    Err(#error_variant(stringify!(#spaced_name)))
                 }
             };
 
@@ -126,7 +147,7 @@ fn try_as_variant(variant: Variant, error_type: &Path, error_variant: &TokenStre
             let val = quote! { ( #( &#types ),* ) };
 
             let body = quote! {
-                if let self = Self::#ident ( #( #variables ),* ) {
+                if let Self::#ident ( #( #variables ),* ) = self {
                     Ok(( #( #return_values ),* ))
                 } else {
                     Err(#error_variant(stringify!(#spaced_name)))
@@ -138,10 +159,10 @@ fn try_as_variant(variant: Variant, error_type: &Path, error_variant: &TokenStre
         Fields::Unit => (
             quote! { () },
             quote! {
-                if let self = Self::#ident else {
+                if let Self::#ident = self {
                     Ok(())
                 } else {
-                    _ => Err(#error_variant(stringify!(#spaced_name)))
+                    Err(#error_variant(stringify!(#spaced_name)))
                 }
             },
         ),
@@ -168,7 +189,7 @@ pub fn enum_try_as(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 
     let recurse = variants
         .into_iter()
-        .map(|variant| try_as_variant(variant, &error_type, &error_variant));
+        .map(|variant| variant_to_stream(variant, &error_type, &error_variant));
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
@@ -179,22 +200,6 @@ pub fn enum_try_as(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     };
 
     proc_macro::TokenStream::from(expanded)
-}
-
-#[allow(unused)]
-fn dbg_thing(thing: impl Debug) -> String {
-    let s = format!("{thing:#?}");
-
-    let mut accumulated = s.lines().fold(String::new(), |mut acc, line| {
-        let whitespace_end = line.chars().take_while(|ch| *ch == ' ').count();
-        acc.push_str(&line[whitespace_end / 2..]);
-        acc.push('\n');
-        acc
-    });
-
-    accumulated.pop();
-
-    accumulated
 }
 
 #[proc_macro_derive(PoweredEnum, attributes(power))]
