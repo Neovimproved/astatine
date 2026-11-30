@@ -24,7 +24,7 @@
         in
         {
           default = pkgs.rustPlatform.buildRustPackage {
-            pname = "Astatine";
+            pname = "astatine";
             version = "0.1.0";
             cargoLock.lockFile = ./Cargo.lock;
             src = pkgs.lib.cleanSource ./.;
