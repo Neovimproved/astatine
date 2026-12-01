@@ -19,63 +19,77 @@ impl PostLhsOp {
 
 #[derive(Clone, Copy, Debug, PoweredEnum, TryInto)]
 pub enum InfixOperator {
+    /// a * b
     #[power = 10]
     Mul,
 
+    /// a / b
     #[power = 10]
     Div,
 
+    /// a + b
     #[power = 9]
     Add,
 
+    /// a - b
     #[power = 9]
     Sub,
 
+    /// a << b
     #[power = 7]
-    BitwiseLShift,
+    BitwiseLeftShift,
 
+    /// a >> b
     #[power = 7]
-    BitwiseRShift,
+    BitwiseRightShift,
 
+    /// a & b
     #[power = 6]
     BitwiseAnd,
 
+    /// a ^ b
     #[power = 5]
     BitwiseXor,
 
+    /// a | b
     #[power = 4]
     BitwiseOr,
 }
 
 #[derive(Clone, Copy, Debug, PoweredEnum)]
 pub enum PrefixOperator {
+    /// ~a
     #[power = 20]
     BitwiseNot,
 
+    /// *a
     #[power = 20]
     Deref,
 
+    /// &a
     #[power = 20]
     AddressOf,
 
+    /// !a
     #[power = 20]
     LogicalNot,
 
+    /// -a
     #[power = 20]
     Negate,
 }
 
 #[derive(Clone, Copy, Debug, PoweredEnum)]
 pub enum PostfixOperator {
-    #[power = 19]
-    As,
-
+    /// f(x, y)
     #[power = 21]
     Call,
 
+    /// foo.bar
     #[power = 21]
     Dot,
 
+    /// arr[idx]
     #[power = 21]
     Index,
 }

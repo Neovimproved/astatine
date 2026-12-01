@@ -1,30 +1,10 @@
 #![allow(dead_code)]
-use std::{fmt::Display, str::FromStr};
+use std::{fmt::Display, ops::Deref};
 
-use astatine_derive::EnumTryAs;
+use astatine_derive::EnumTry;
 use derive_more::Display;
 
 use crate::operators::{InfixOperator, PostfixOperator, PrefixOperator};
-
-#[derive(Debug, Display)]
-pub enum Keyword {
-    Define,
-    Let,
-}
-
-impl FromStr for Keyword {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let keyword = match s {
-            "let" => Self::Let,
-            "def" => Self::Define,
-            _ => return Err(()),
-        };
-
-        Ok(keyword)
-    }
-}
 
 #[derive(Debug)]
 pub struct TryAsErr(&'static str);
@@ -47,35 +27,90 @@ impl Display for TryAsErr {
     }
 }
 
-#[derive(Debug, Display, EnumTryAs)]
+#[derive(Debug, Display, EnumTry)]
 #[error(TryAsErr)]
 pub enum TokenKind {
-    /// \*
-    Asterisk,
+    /// let foo: int = 1;
+    Identifier(String),
 
-    /// c
+    // Arithmetic
+    /// /
+    Divide,
+
+    /// \/=
+    DivideEquals,
+
+    /// a = b
+    Equals,
+
+    /// \-
+    Minus,
+
+    /// \-=
+    MinusEquals,
+
+    // \*
+    Multiply,
+
+    // \*=
+    MultiplyEquals,
+
+    /// \+
+    Plus,
+
+    /// \+=
+    PlusEquals,
+
+    // Boolean
+    LogicalAnd,
+
+    LogicalNot,
+
+    LogicalOr,
+
+    // Bitwise
+    BitwiseAnd,
+
+    BitwiseAndEquals,
+
+    BitwiseOr,
+
+    BitwiseOrEquals,
+
+    BitwiseLeftShift,
+
+    BitwiseLeftShiftEquals,
+
+    BitwiseRightShift,
+
+    BitwiseRightShiftEquals,
+
+    BitwiseXor,
+
+    BitwiseXorEquals,
+
+    // Literals
+    /// 'c'
     CharLiteral(char),
 
+    /// 6.7
+    Float(String),
+
+    /// 3
+    Integer(String),
+
+    /// "Hello, world!"
+    StringLiteral(String),
+
+    // Punctuation
     /// :
     Colon,
 
     /// ,
     Comma,
 
-    /// =
-    Equals,
-
-    /// a.b
-    Float(String),
-
-    /// foo
-    Identifier(String),
-
-    /// a
-    Integer(String),
-
-    /// e.g. def
-    Keyword(Keyword),
+    /// \.
+    Dot,
 
     /// \{
     LeftCurly,
@@ -85,12 +120,6 @@ pub enum TokenKind {
 
     /// \[
     LeftSquare,
-
-    /// \-
-    Minus,
-
-    /// \+
-    Plus,
 
     /// \}
     RightCurly,
@@ -104,14 +133,65 @@ pub enum TokenKind {
     /// ;
     Semicolon,
 
-    /// /
-    Slash,
+    // Keywords
+    /// define a function
+    Define,
 
-    /// "..."
-    StringLiteral(String),
+    // if condition { ... }
+    If,
 
-    /// \.
-    Period,
+    // else { ... }
+    Else,
+
+    /// let
+    Let,
+}
+
+impl TokenKind {
+    pub fn parse_keyword(keyword: &str) -> Option<Self> {
+        let kind = match keyword {
+            "def" => Self::Define,
+            "if" => Self::If,
+            "else" => Self::Else,
+            "let" => Self::Let,
+            _ => return None,
+        };
+
+        Some(kind)
+    }
+
+    pub fn parse_operator(operator: &str) -> Option<Self> {
+        let kind = match operator {
+            "/" => TokenKind::Divide,
+            "/=" => TokenKind::DivideEquals,
+            "=" => TokenKind::Equals,
+            "-" => TokenKind::Minus,
+            "-=" => TokenKind::MinusEquals,
+            "*" => TokenKind::Multiply,
+            "*=" => TokenKind::MultiplyEquals,
+            "+" => TokenKind::Plus,
+            "+=" => TokenKind::PlusEquals,
+
+            "&&" => TokenKind::LogicalAnd,
+            "!" => TokenKind::LogicalNot,
+            "||" => TokenKind::LogicalOr,
+
+            "&" => TokenKind::BitwiseAnd,
+            "&=" => TokenKind::BitwiseAndEquals,
+            "|" => TokenKind::BitwiseOr,
+            "|=" => TokenKind::BitwiseOrEquals,
+            "<<" => TokenKind::BitwiseLeftShift,
+            "<<=" => TokenKind::BitwiseLeftShiftEquals,
+            ">>" => TokenKind::BitwiseRightShift,
+            ">>=" => TokenKind::BitwiseRightShiftEquals,
+            "^" => TokenKind::BitwiseXor,
+            "^=" => TokenKind::BitwiseXorEquals,
+
+            _ => return None,
+        };
+
+        Some(kind)
+    }
 }
 
 #[derive(Debug)]
@@ -138,6 +218,14 @@ impl Token {
     }
 }
 
+impl Deref for Token {
+    type Target = TokenKind;
+
+    fn deref(&self) -> &Self::Target {
+        &self.kind
+    }
+}
+
 #[derive(Debug)]
 pub enum Node {
     Function {
@@ -149,6 +237,11 @@ pub enum Node {
 
 #[derive(Debug)]
 pub enum FunctionNode {
+    Call {
+        name: String,
+        args: Vec<Expression>,
+    },
+
     Declaration {
         name: String,
         value: Box<Expression>,
@@ -162,6 +255,11 @@ pub enum Expression {
     FloatLiteral(f64),
 
     Identifier(String),
+
+    Index {
+        target: Box<Expression>,
+        index: Box<Expression>,
+    },
 
     IntegerLiteral(i64),
 
@@ -182,22 +280,18 @@ pub enum Expression {
         expr: Box<Expression>,
         op: PostfixOperator,
     },
-
-    Index {
-        target: Box<Expression>,
-        index: Box<Expression>,
-    },
 }
 
 impl Expression {
     // TODO: give it access to symbols or maybe constant fold early
     pub fn try_evaluate(self) -> f64 {
         match self {
-            Expression::CharLiteral(_) => todo!(),
+            Expression::CharLiteral(_) => unimplemented!(),
             Expression::FloatLiteral(num) => num,
-            Expression::Identifier(_) => todo!(),
+            Expression::Identifier(_) => unimplemented!(),
+            Expression::Index { .. } => unimplemented!(),
             Expression::IntegerLiteral(num) => num as f64,
-            Expression::StringLiteral(_) => todo!(),
+            Expression::StringLiteral(_) => unimplemented!(),
             Expression::InfixOp { lhs, op, rhs } => {
                 let (lhs, rhs) = (lhs.try_evaluate(), rhs.try_evaluate());
                 let (lhs_bits, rhs_bits) = (lhs.to_bits(), rhs.to_bits());
@@ -207,8 +301,8 @@ impl Expression {
                     InfixOperator::Sub => lhs - rhs,
                     InfixOperator::Mul => lhs * rhs,
                     InfixOperator::Div => lhs / rhs,
-                    InfixOperator::BitwiseLShift => (lhs_bits << rhs_bits) as f64,
-                    InfixOperator::BitwiseRShift => (lhs_bits >> rhs_bits) as f64,
+                    InfixOperator::BitwiseLeftShift => (lhs_bits << rhs_bits) as f64,
+                    InfixOperator::BitwiseRightShift => (lhs_bits >> rhs_bits) as f64,
                     InfixOperator::BitwiseAnd => (lhs_bits & rhs_bits) as f64,
                     InfixOperator::BitwiseXor => (lhs_bits ^ rhs_bits) as f64,
                     InfixOperator::BitwiseOr => (lhs_bits | rhs_bits) as f64,
@@ -216,12 +310,12 @@ impl Expression {
             }
             Expression::PrefixOp { op, expr } => match op {
                 PrefixOperator::BitwiseNot => !expr.try_evaluate().to_bits() as f64,
-                PrefixOperator::Deref => todo!(),
-                PrefixOperator::AddressOf => todo!(),
-                PrefixOperator::LogicalNot => todo!(),
+                PrefixOperator::Deref => unimplemented!(),
+                PrefixOperator::AddressOf => unimplemented!(),
+                PrefixOperator::LogicalNot => unimplemented!(),
                 PrefixOperator::Negate => -expr.try_evaluate(),
             },
-            Expression::PostfixOp { expr: _, op: _ } => todo!(),
+            Expression::PostfixOp { .. } => unimplemented!(),
         }
     }
 }
@@ -257,6 +351,8 @@ mod test {
     #[test]
     fn token_parsing() {
         let expr = Expression::from_str("my_list[1]");
+
+        expr.expect("Failed to parse expression");
     }
 
     #[test]

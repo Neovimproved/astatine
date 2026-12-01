@@ -1,14 +1,15 @@
-use std::str::FromStr;
-
 use derive_more::{Display, Error};
 
 use crate::{
     span::Span,
-    syntax::{Keyword, Token, TokenKind},
+    syntax::{Token, TokenKind},
 };
 
 #[derive(Debug, Display, Error)]
 pub enum TokenizeError {
+    #[display("{_0} could not be tokenized as an operator")]
+    InvalidOperator(#[error(not(source))] String),
+
     #[display("Tried getting the next character but it didn't exist")]
     MissingChar,
 
@@ -45,17 +46,21 @@ impl Lexer {
         self.span.peek().copied()
     }
 
+    fn peek_ok(&mut self) -> Result<char, TokenizeError> {
+        self.peek().ok_or(TokenizeError::MissingChar)
+    }
+
     #[allow(dead_code)]
     fn peek_nth(&mut self, idx: usize) -> Option<char> {
         self.span.peek_nth(idx).copied()
     }
 
-    fn next_ok(&mut self) -> Result<char, TokenizeError> {
-        self.span.next().ok_or(TokenizeError::MissingChar)
-    }
-
     fn next(&mut self) -> Option<char> {
         self.span.next()
+    }
+
+    fn next_ok(&mut self) -> Result<char, TokenizeError> {
+        self.next().ok_or(TokenizeError::MissingChar)
     }
 
     fn advance_to_next_line(&mut self) {
@@ -93,17 +98,9 @@ impl Lexer {
 
                         ']' => TokenKind::RightSquare,
 
-                        '=' => TokenKind::Equals,
-
                         ':' => TokenKind::Colon,
 
                         ';' => TokenKind::Semicolon,
-
-                        '+' => TokenKind::Plus,
-
-                        '-' => TokenKind::Minus,
-
-                        '*' => TokenKind::Asterisk,
 
                         '/' if self.peek() == Some('/') => {
                             // indicates a comment
@@ -111,7 +108,9 @@ impl Lexer {
                             continue;
                         }
 
-                        '/' => TokenKind::Slash,
+                        '/' | '=' | '-' | '*' | '+' | '&' | '!' | '|' | '<' | '>' | '^' => {
+                            self.tokenize_operator(ch)?
+                        }
 
                         ch if ch.is_whitespace() => continue,
 
@@ -138,10 +137,35 @@ impl Lexer {
             }
         }
 
-        Ok(match Keyword::from_str(&acc) {
-            Ok(keyword) => TokenKind::Keyword(keyword),
-            Err(()) => TokenKind::Identifier(acc),
+        Ok(match TokenKind::parse_keyword(&acc) {
+            Some(keyword) => keyword,
+            None => TokenKind::Identifier(acc),
         })
+    }
+
+    fn tokenize_operator(&mut self, ch: char) -> Result<TokenKind, TokenizeError> {
+        let mut acc = String::from(ch);
+
+        loop {
+            let next_char = self.peek_ok()?;
+
+            match next_char {
+                '>' | '<' => {
+                    self.next();
+                    acc.push(next_char);
+                }
+                '=' => {
+                    self.next();
+                    acc.push(next_char);
+                    break;
+                }
+                _ => {
+                    break;
+                }
+            }
+        }
+
+        TokenKind::parse_operator(&acc).ok_or(TokenizeError::InvalidOperator(acc))
     }
 
     fn tokenize_number(&mut self) -> Result<TokenKind, TokenizeError> {
