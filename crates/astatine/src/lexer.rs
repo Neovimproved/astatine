@@ -86,19 +86,28 @@ impl Lexer {
                     self.next();
 
                     match ch {
-                        '{' => TokenKind::LeftCurly,
+                        ':' if self.peek() == Some(':') => {
+                            self.next();
+                            TokenKind::DoubleColon
+                        }
 
-                        '}' => TokenKind::RightCurly,
+                        ':' => TokenKind::Colon,
+
+                        ',' => TokenKind::Comma,
+
+                        '.' => TokenKind::Dot,
+
+                        '{' => TokenKind::LeftCurly,
 
                         '(' => TokenKind::LeftParen,
 
-                        ')' => TokenKind::RightParen,
-
                         '[' => TokenKind::LeftSquare,
 
-                        ']' => TokenKind::RightSquare,
+                        '}' => TokenKind::RightCurly,
 
-                        ':' => TokenKind::Colon,
+                        ')' => TokenKind::RightParen,
+
+                        ']' => TokenKind::RightSquare,
 
                         ';' => TokenKind::Semicolon,
 
@@ -129,11 +138,12 @@ impl Lexer {
         let mut acc = String::from(self.next_ok()?);
 
         while let Some(ch) = self.peek() {
-            if ch.is_ascii_alphanumeric() {
-                acc.push(ch);
-                self.next();
-            } else {
-                break;
+            match ch {
+                '0'..='9' | 'A'..='Z' | '_' | 'a'..='z' => {
+                    acc.push(ch);
+                    self.next();
+                }
+                _ => break,
             }
         }
 
@@ -202,6 +212,9 @@ impl Lexer {
     fn tokenize_string(&mut self) -> Result<TokenKind, TokenizeError> {
         let mut acc = String::new();
         let mut backslash = false;
+
+        // skip the quotation mark
+        self.next();
 
         loop {
             let ch = self.next_ok()?;

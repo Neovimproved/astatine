@@ -79,12 +79,8 @@ pub enum PrefixOperator {
     Negate,
 }
 
-#[derive(Clone, Copy, Debug, PoweredEnum)]
+#[derive(Clone, Debug, PoweredEnum)]
 pub enum PostfixOperator {
-    /// f(x, y)
-    #[power = 21]
-    Call,
-
     /// foo.bar
     #[power = 21]
     Dot,

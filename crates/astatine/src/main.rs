@@ -7,7 +7,9 @@ use std::{
 
 use clap::Parser as ClapParser;
 
+mod analyzer;
 mod cli;
+mod generator;
 mod lexer;
 mod operators;
 mod parser;
@@ -18,7 +20,7 @@ use cli::Cli;
 use miette::{Context, IntoDiagnostic, bail};
 use soft_canonicalize::soft_canonicalize;
 
-use crate::{lexer::Lexer, parser::Parser, span::to_coordinates};
+use crate::{generator::Generator, lexer::Lexer, parser::Parser, span::to_coordinates};
 
 struct FileWriter {
     relative_path: String,
@@ -158,8 +160,16 @@ fn main() -> miette::Result<()> {
         })?;
     }
 
+    let mut generator = Generator::try_new(ast)
+        .into_diagnostic()
+        .wrap_err("Failed to create generator")?;
+
+    let code = generator.generate().into_diagnostic()?;
+
     if cfg!(debug_assertions) || args.asm {
-        // write asm
+        file_writer.write(if_path.with_extension("asm"), |mut file| {
+            write!(file, "{}", dedent(&format!("{code:#?}"), dedent_by_2))
+        })?;
     }
 
     Ok(())

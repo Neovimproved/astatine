@@ -4,7 +4,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
     Attribute, Data, DeriveInput, Ident, Meta, MetaList, Path, Token, Type, Variant,
-    punctuated::Punctuated, spanned::Spanned,
+    punctuated::Punctuated,
 };
 
 fn meta_list_to_error(meta_list: MetaList) -> syn::Result<(Path, TokenStream)> {
@@ -30,12 +30,12 @@ fn meta_list_to_error(meta_list: MetaList) -> syn::Result<(Path, TokenStream)> {
     Ok((error_type, error_variant))
 }
 
-struct EnumTryAttrs {
+struct ErrorAttrs {
     error_type: Path,
     error_variant: TokenStream,
 }
 
-impl EnumTryAttrs {
+impl ErrorAttrs {
     fn try_new(attrs: Vec<Attribute>) -> syn::Result<Option<Self>> {
         let mut error = None;
 
@@ -90,8 +90,7 @@ struct VariantFieldParser<'a, I> {
     variables: TokenStream,
     return_values: TokenStream,
     types_iter: I,
-    error_type: &'a Path,
-    error_variant: &'a TokenStream,
+    error: Option<&'a ErrorAttrs>,
 }
 
 impl<'a, I: Iterator<Item = Type> + Clone> VariantFieldParser<'a, I> {
@@ -101,8 +100,7 @@ impl<'a, I: Iterator<Item = Type> + Clone> VariantFieldParser<'a, I> {
             variables,
             return_values,
             types_iter,
-            error_type,
-            error_variant,
+            error,
         } = self;
 
         let snake_name = to_snake_case(&ident.to_string());
@@ -113,30 +111,49 @@ impl<'a, I: Iterator<Item = Type> + Clone> VariantFieldParser<'a, I> {
 
         let borrowed_types_iter = types_iter.clone();
 
-        let body = quote! {
-            match self {
-                Self::#ident #variables => Ok(#return_values),
-                _ => Err(#error_variant(#spaced_name)),
-            }
-        };
+        if let Some(ErrorAttrs {
+            error_type,
+            error_variant,
+        }) = error
+        {
+            let body = quote! {
+                match self {
+                    Self::#ident #variables => Ok(#return_values),
+                    _ => Err(#error_variant(#spaced_name)),
+                }
+            };
 
-        quote! {
-            pub fn #try_into_method(self) -> ::std::result::Result<(#( #types_iter ),*), #error_type> {
-                #body
-            }
+            quote! {
+                pub fn #try_into_method(self) -> ::std::result::Result<(#( #types_iter ),*), #error_type> {
+                    #body
+                }
 
-            pub fn #try_as_method(&self) -> ::std::result::Result<(#( &#borrowed_types_iter ),*), #error_type> {
-                #body
+                pub fn #try_as_method(&self) -> ::std::result::Result<(#( &#borrowed_types_iter ),*), #error_type> {
+                    #body
+                }
+            }
+        } else {
+            let body = quote! {
+                match self {
+                    Self::#ident #variables => Some(#return_values),
+                    _ => None,
+                }
+            };
+
+            quote! {
+                pub fn #try_into_method(self) -> ::std::option::Option<(#( #types_iter ),*)> {
+                    #body
+                }
+
+                pub fn #try_as_method(&self) -> ::std::option::Option<(#( &#borrowed_types_iter ),*)> {
+                    #body
+                }
             }
         }
     }
 }
 
-fn variant_to_stream(
-    variant: Variant,
-    error_type: &Path,
-    error_variant: &TokenStream,
-) -> syn::Result<TokenStream> {
+fn variant_to_stream(variant: Variant, error: Option<&ErrorAttrs>) -> syn::Result<TokenStream> {
     let ident = &variant.ident;
 
     let expanded = match variant.fields {
@@ -157,8 +174,7 @@ fn variant_to_stream(
                 variables,
                 return_values,
                 types_iter: fields_named.named.into_iter().map(|f| f.ty),
-                error_type,
-                error_variant,
+                error,
             }
             .parse()
         }
@@ -176,8 +192,7 @@ fn variant_to_stream(
                 variables,
                 return_values,
                 types_iter: fields_unnamed.unnamed.into_iter().map(|f| f.ty),
-                error_type,
-                error_variant,
+                error,
             }
             .parse()
         }
@@ -186,8 +201,7 @@ fn variant_to_stream(
             variables: quote! {},
             return_values: quote! { () },
             types_iter: iter::empty(),
-            error_type,
-            error_variant,
+            error,
         }
         .parse(),
     };
@@ -196,7 +210,6 @@ fn variant_to_stream(
 }
 
 pub fn generate(input: DeriveInput) -> syn::Result<TokenStream> {
-    let input_span = input.span();
     let ident = &input.ident;
 
     let variants = match input.data {
@@ -206,19 +219,11 @@ pub fn generate(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    let EnumTryAttrs {
-        error_type,
-        error_variant,
-    } = EnumTryAttrs::try_new(input.attrs)?.ok_or_else(|| {
-        syn::Error::new(
-            input_span,
-            "You must give your enum the #[error(...)] attribute",
-        )
-    })?;
+    let error = ErrorAttrs::try_new(input.attrs)?;
 
     let recurse = variants
         .into_iter()
-        .map(|variant| variant_to_stream(variant, &error_type, &error_variant))
+        .map(|variant| variant_to_stream(variant, error.as_ref()))
         .collect::<syn::Result<Vec<TokenStream>>>()?;
 
     let expanded = quote! {

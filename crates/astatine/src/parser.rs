@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use std::{
     fmt::{self, Display},
     num::{ParseFloatError, ParseIntError},
@@ -13,7 +12,10 @@ use crate::{
     lexer::Lexer,
     operators::{InfixOperator, PostLhsOp, PrefixOperator},
     span::Span,
-    syntax::{Expression, FunctionNode, FunctionParameter, Node, Token, TokenKind, TryAsErr},
+    syntax::{
+        Expression, Function, FunctionNode, FunctionParameter, Node, Token, TokenKind, TryAsErr,
+        Type,
+    },
 };
 
 struct MissingToken(usize);
@@ -26,7 +28,7 @@ impl Display for MissingToken {
             write!(
                 f,
                 "Expected at least {} more tokens but they were not found",
-                self.0
+                self.0 + 1
             )
         }
     }
@@ -34,6 +36,8 @@ impl Display for MissingToken {
 
 #[derive(Debug, Display, Error, From)]
 pub enum ParseError {
+    ExpectedType,
+
     // NOTE: I know it's not technically grammatically correct but shut up
     #[display("Expected {} {}", if let Some(ch) = _0.chars().next() && "aeiou".contains(ch) { "an" } else { "a" }, _0 )]
     InvalidToken(#[error(not(source))] &'static str),
@@ -133,7 +137,7 @@ impl Parser {
             };
 
             self.next_ok()?.try_as_colon()?;
-            let arg_type = self.next_ok()?.into_kind().try_into_identifier()?;
+            let arg_type = Type::new(self.next_ok()?.into_kind().try_into_identifier()?);
 
             // TODO: figure out borrow
             parameters.push(FunctionParameter::new(param_name, arg_type));
@@ -154,11 +158,7 @@ impl Parser {
 
         self.next_ok()?.try_as_right_curly()?;
 
-        Ok(Node::Function {
-            name,
-            parameters,
-            nodes,
-        })
+        Ok(Node::Function(name, Function { parameters, nodes }))
     }
 
     fn parse_function_node(&mut self) -> Result<Option<FunctionNode>, ParseError> {
@@ -196,34 +196,65 @@ impl Parser {
                     return Ok(None);
                 }
 
-                _ => todo!(),
+                tok => todo!("{tok:#?}"),
             };
         };
 
         Ok(Some(node))
     }
 
-    fn parse_call_statement(&mut self) -> Result<FunctionNode, ParseError> {
-        let name = self.next_ok()?.into_kind().try_into_identifier()?;
-
-        // skip left paren
-        self.next();
-
+    fn parse_call_args(&mut self) -> Result<Vec<Expression>, ParseError> {
         let mut args = vec![];
+
+        self.next_ok()?.try_as_left_paren()?;
+
+        if let TokenKind::RightParen = self.peek_ok()?.kind() {
+            println!("Fuckin' empty");
+            self.next();
+            return Ok(args);
+        }
 
         loop {
             let arg = self.parse_expression(0)?;
 
+            args.push(arg);
+
             match self.next_ok()?.into_kind() {
                 TokenKind::Comma => {}
-                TokenKind::RightParen => break,
+                TokenKind::RightParen => break Ok(args),
                 _ => return Err(ParseError::UnclosedParenthesis),
             }
+        }
+    }
 
-            args.push(arg);
+    fn parse_call_statement(&mut self) -> Result<FunctionNode, ParseError> {
+        let expr = self.parse_expression(0)?;
+        Ok(FunctionNode::Expression(expr))
+    }
+
+    fn parse_type(&mut self) -> Result<Type, ParseError> {
+        let mut name = String::new();
+
+        loop {
+            match self.next_ok()?.kind() {
+                TokenKind::Identifier(ident) => {
+                    name.push_str(&ident);
+                }
+                TokenKind::DoubleColon => {
+                    name.push_str("::");
+                }
+                // in a function, comma indicates the end of the type (no generics for now)
+                // in a declaration, equals is the indicator
+                TokenKind::Comma | TokenKind::Equals => break,
+                _ => unimplemented!(),
+            };
         }
 
-        Ok(FunctionNode::Call { name, args })
+        if name.is_empty() {
+            return Err(ParseError::ExpectedType);
+        }
+
+        Ok(Type::new(name))
     }
 
     fn parse_declaration(&mut self) -> Result<FunctionNode, ParseError> {
@@ -231,6 +262,12 @@ impl Parser {
         self.next_ok()?;
 
         let name = self.next_ok()?.try_as_identifier()?.to_string();
+
+        let ty = match self.next_ok()?.kind() {
+            TokenKind::Colon => Some(self.parse_type()?),
+            TokenKind::Equals => None,
+            _ => return Err(ParseError::InvalidToken("colon or equals")),
+        };
 
         // skip equals
         self.next_ok()?.try_as_equals()?;
@@ -240,8 +277,13 @@ impl Parser {
 
         self.next_ok()?.try_as_semicolon()?;
 
+        let Some(ty) = ty else {
+            todo!("Implement type inference");
+        };
+
         Ok(FunctionNode::Declaration {
             name,
+            ty,
             value: Box::new(value),
         })
     }
@@ -267,7 +309,7 @@ impl Parser {
             TokenKind::RightParen => panic!("Unexpected right paren"),
             TokenKind::Semicolon => panic!("Unexpected semicolon"),
             TokenKind::StringLiteral(lit) => Expression::StringLiteral(lit),
-            _ => todo!(),
+            kind => todo!("{kind:#?}"),
         };
 
         loop {
@@ -276,8 +318,22 @@ impl Parser {
                 TokenKind::Minus => PostLhsOp::Infix(InfixOperator::Sub),
                 TokenKind::Plus => PostLhsOp::Infix(InfixOperator::Add),
                 TokenKind::Divide => PostLhsOp::Infix(InfixOperator::Div),
-                TokenKind::Comma | TokenKind::RightParen | TokenKind::Semicolon => return Ok(lhs),
+                TokenKind::Comma
+                | TokenKind::RightParen
+                | TokenKind::RightSquare
+                | TokenKind::Semicolon => return Ok(lhs),
+
+                TokenKind::LeftParen => {
+                    lhs = Expression::Call {
+                        target: Box::new(lhs),
+                        args: self.parse_call_args()?,
+                    };
+
+                    continue;
+                }
+
                 TokenKind::LeftSquare => {
+                    self.next();
                     let index = self.parse_expression(0)?;
                     self.next_ok()?.try_as_right_square()?;
 
@@ -326,8 +382,8 @@ impl TryFrom<Vec<char>> for Expression {
     type Error = miette::Error;
 
     fn try_from(value: Vec<char>) -> miette::Result<Self> {
-        let mut tokens = Lexer::new(value);
-        let mut parser = Parser::new(tokens.tokenize().into_diagnostic()?);
+        let mut lexer = Lexer::new(value);
+        let mut parser = Parser::new(lexer.tokenize().into_diagnostic()?);
 
         parser.parse_expression(0).into_diagnostic()
     }

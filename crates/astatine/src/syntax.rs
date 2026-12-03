@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use std::{fmt::Display, ops::Deref};
 
 use astatine_derive::EnumTry;
@@ -108,6 +107,9 @@ pub enum TokenKind {
 
     /// ,
     Comma,
+
+    /// ::
+    DoubleColon,
 
     /// \.
     Dot,
@@ -227,29 +229,55 @@ impl Deref for Token {
 }
 
 #[derive(Debug)]
-pub enum Node {
-    Function {
-        name: String,
-        parameters: Vec<FunctionParameter>,
-        nodes: Vec<FunctionNode>,
-    },
+#[allow(dead_code)]
+pub struct Type {
+    name: String,
+}
+
+impl Type {
+    pub fn new(name: String) -> Self {
+        Self { name }
+    }
+
+    #[allow(dead_code)]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 #[derive(Debug)]
+#[allow(dead_code)]
+pub struct Function {
+    pub parameters: Vec<FunctionParameter>,
+    pub nodes: Vec<FunctionNode>,
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+pub enum Node {
+    Function(String, Function),
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
 pub enum FunctionNode {
-    Call {
-        name: String,
-        args: Vec<Expression>,
-    },
+    Expression(Expression),
 
     Declaration {
         name: String,
+        ty: Type,
         value: Box<Expression>,
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub enum Expression {
+    Call {
+        target: Box<Expression>,
+        args: Vec<Expression>,
+    },
+
     CharLiteral(char),
 
     FloatLiteral(f64),
@@ -282,61 +310,219 @@ pub enum Expression {
     },
 }
 
-impl Expression {
-    // TODO: give it access to symbols or maybe constant fold early
-    pub fn try_evaluate(self) -> f64 {
-        match self {
-            Expression::CharLiteral(_) => unimplemented!(),
-            Expression::FloatLiteral(num) => num,
-            Expression::Identifier(_) => unimplemented!(),
-            Expression::Index { .. } => unimplemented!(),
-            Expression::IntegerLiteral(num) => num as f64,
-            Expression::StringLiteral(_) => unimplemented!(),
-            Expression::InfixOp { lhs, op, rhs } => {
-                let (lhs, rhs) = (lhs.try_evaluate(), rhs.try_evaluate());
-                let (lhs_bits, rhs_bits) = (lhs.to_bits(), rhs.to_bits());
-
-                match op {
-                    InfixOperator::Add => lhs + rhs,
-                    InfixOperator::Sub => lhs - rhs,
-                    InfixOperator::Mul => lhs * rhs,
-                    InfixOperator::Div => lhs / rhs,
-                    InfixOperator::BitwiseLeftShift => (lhs_bits << rhs_bits) as f64,
-                    InfixOperator::BitwiseRightShift => (lhs_bits >> rhs_bits) as f64,
-                    InfixOperator::BitwiseAnd => (lhs_bits & rhs_bits) as f64,
-                    InfixOperator::BitwiseXor => (lhs_bits ^ rhs_bits) as f64,
-                    InfixOperator::BitwiseOr => (lhs_bits | rhs_bits) as f64,
-                }
-            }
-            Expression::PrefixOp { op, expr } => match op {
-                PrefixOperator::BitwiseNot => !expr.try_evaluate().to_bits() as f64,
-                PrefixOperator::Deref => unimplemented!(),
-                PrefixOperator::AddressOf => unimplemented!(),
-                PrefixOperator::LogicalNot => unimplemented!(),
-                PrefixOperator::Negate => -expr.try_evaluate(),
-            },
-            Expression::PostfixOp { .. } => unimplemented!(),
-        }
-    }
-}
-
 #[derive(Debug)]
+#[allow(dead_code)]
 pub struct FunctionParameter {
     name: String,
-    ty: String,
+    ty: Type,
 }
 
 impl FunctionParameter {
-    pub fn new(name: String, ty: String) -> Self {
+    pub fn new(name: String, ty: Type) -> Self {
         Self { name, ty }
     }
 }
 
 #[cfg(test)]
 mod test {
-    use std::str::FromStr;
+    use derive_more::{From, Neg, PartialEq};
+
+    use super::*;
+    use std::{
+        ops::{Add, BitAnd, BitOr, BitXor, Div, Mul, Not, Shl, Shr, Sub},
+        str::FromStr,
+    };
 
     use crate::syntax::Expression;
+
+    #[derive(Clone, Copy, Debug, From, EnumTry, PartialEq, Neg)]
+    enum Number {
+        Integer(i64),
+        Float(f64),
+    }
+
+    impl Number {
+        fn to_float(self) -> f64 {
+            match self {
+                Number::Integer(n) => n as f64,
+                Number::Float(n) => n,
+            }
+        }
+    }
+
+    impl Add for Number {
+        type Output = Number;
+
+        fn add(self, rhs: Self) -> Self::Output {
+            if let Number::Integer(a) = self
+                && let Number::Integer(b) = rhs
+            {
+                Number::Integer(a + b)
+            } else {
+                Number::Float(self.to_float() + rhs.to_float())
+            }
+        }
+    }
+
+    impl Sub for Number {
+        type Output = Number;
+
+        fn sub(self, rhs: Self) -> Self::Output {
+            if let Number::Integer(a) = self
+                && let Number::Integer(b) = rhs
+            {
+                Number::Integer(a - b)
+            } else {
+                Number::Float(self.to_float() - rhs.to_float())
+            }
+        }
+    }
+
+    impl Mul for Number {
+        type Output = Number;
+
+        fn mul(self, rhs: Self) -> Self::Output {
+            if let Number::Integer(a) = self
+                && let Number::Integer(b) = rhs
+            {
+                Number::Integer(a * b)
+            } else {
+                Number::Float(self.to_float() * rhs.to_float())
+            }
+        }
+    }
+
+    impl Div for Number {
+        type Output = Number;
+
+        fn div(self, rhs: Self) -> Self::Output {
+            let a = self.to_float();
+            let b = rhs.to_float();
+
+            Number::Float(a / b)
+        }
+    }
+
+    impl Shl for Number {
+        type Output = Number;
+
+        fn shl(self, rhs: Self) -> Self::Output {
+            Self::Integer(
+                self.try_into_integer()
+                    .expect("Failed to convert lhs to integer")
+                    << rhs
+                        .try_into_integer()
+                        .expect("Failed to convert rhs to integer"),
+            )
+        }
+    }
+
+    impl Shr for Number {
+        type Output = Number;
+
+        fn shr(self, rhs: Self) -> Self::Output {
+            Self::Integer(
+                self.try_into_integer()
+                    .expect("Failed to convert lhs to integer")
+                    >> rhs
+                        .try_into_integer()
+                        .expect("Failed to convert rhs to integer"),
+            )
+        }
+    }
+
+    impl BitAnd for Number {
+        type Output = Number;
+
+        fn bitand(self, rhs: Self) -> Self::Output {
+            Self::Integer(
+                self.try_into_integer()
+                    .expect("Failed to convert lhs to integer")
+                    & rhs
+                        .try_into_integer()
+                        .expect("Failed to convert rhs to integer"),
+            )
+        }
+    }
+
+    impl BitXor for Number {
+        type Output = Number;
+
+        fn bitxor(self, rhs: Self) -> Self::Output {
+            Self::Integer(
+                self.try_into_integer()
+                    .expect("Failed to convert lhs to integer")
+                    ^ rhs
+                        .try_into_integer()
+                        .expect("Failed to convert rhs to integer"),
+            )
+        }
+    }
+
+    impl BitOr for Number {
+        type Output = Number;
+
+        fn bitor(self, rhs: Self) -> Self::Output {
+            Self::Integer(
+                self.try_into_integer()
+                    .expect("Failed to convert lhs to integer")
+                    | rhs
+                        .try_into_integer()
+                        .expect("Failed to convert rhs to integer"),
+            )
+        }
+    }
+
+    impl Not for Number {
+        type Output = Number;
+
+        fn not(self) -> Self::Output {
+            Self::Integer(
+                !self
+                    .try_into_integer()
+                    .expect("Failed to convert to integer"),
+            )
+        }
+    }
+
+    impl Expression {
+        // TODO: give it access to symbols or maybe constant fold early
+        fn try_evaluate(self) -> Number {
+            match self {
+                Expression::Call { .. } => unimplemented!(),
+                Expression::CharLiteral(_) => unimplemented!(),
+                Expression::FloatLiteral(num) => num.into(),
+                Expression::Identifier(_) => unimplemented!(),
+                Expression::Index { .. } => unimplemented!(),
+                Expression::IntegerLiteral(num) => num.into(),
+                Expression::StringLiteral(_) => unimplemented!(),
+                Expression::InfixOp { lhs, op, rhs } => {
+                    let lhs = lhs.try_evaluate();
+                    let rhs = rhs.try_evaluate();
+
+                    match op {
+                        InfixOperator::Add => lhs + rhs,
+                        InfixOperator::Sub => lhs - rhs,
+                        InfixOperator::Mul => lhs * rhs,
+                        InfixOperator::Div => lhs / rhs,
+                        InfixOperator::BitwiseLeftShift => lhs << rhs,
+                        InfixOperator::BitwiseRightShift => lhs >> rhs,
+                        InfixOperator::BitwiseAnd => lhs & rhs,
+                        InfixOperator::BitwiseXor => lhs ^ rhs,
+                        InfixOperator::BitwiseOr => lhs | rhs,
+                    }
+                }
+                Expression::PrefixOp { op, expr } => match op {
+                    PrefixOperator::BitwiseNot => !expr.try_evaluate(),
+                    PrefixOperator::Deref => unimplemented!(),
+                    PrefixOperator::AddressOf => unimplemented!(),
+                    PrefixOperator::LogicalNot => unimplemented!(),
+                    PrefixOperator::Negate => -expr.try_evaluate(),
+                },
+                Expression::PostfixOp { .. } => unimplemented!(),
+            }
+        }
+    }
 
     macro_rules! test_expr {
         ($expr:expr) => {{
@@ -344,13 +530,13 @@ mod test {
             let expr =
                 Expression::from_str(&format!("{string};")).expect("Failed to parse expression");
 
-            assert_eq!(expr.try_evaluate(), ($expr));
+            assert_eq!(expr.try_evaluate(), Number::Float($expr));
         }};
     }
 
     #[test]
     fn token_parsing() {
-        let expr = Expression::from_str("my_list[1]");
+        let expr = Expression::from_str("my_list[1];");
 
         expr.expect("Failed to parse expression");
     }
