@@ -5,7 +5,9 @@ use std::{
     str::FromStr,
 };
 
+use astatine_derive::match_token;
 use derive_more::{Display, Error, From};
+use indexmap::IndexMap;
 use miette::IntoDiagnostic;
 
 use crate::{
@@ -13,10 +15,23 @@ use crate::{
     operators::{InfixOperator, PostLhsOp, PrefixOperator},
     span::Span,
     syntax::{
-        Expression, Function, FunctionNode, FunctionParameter, Node, Token, TokenKind, TryAsErr,
-        Type,
+        Expression, Function, FunctionNode, FunctionParameter, Node, Struct, Token, TokenKind,
+        TryAsErr, Type,
     },
 };
+
+// macro_rules! match_token {
+//     ($token:expr; $($arm:expr => $res:expr),* $(,)?) => {
+//         let token = $token;
+//         $(
+//             if let $arm = token {
+//
+//             } else
+//         )* {
+//             return Err(ParseError::InvalidToken("wrong one"));
+//         }
+//     };
+// }
 
 struct MissingToken(usize);
 
@@ -39,8 +54,8 @@ pub enum ParseError {
     ExpectedType,
 
     // NOTE: I know it's not technically grammatically correct but shut up
-    #[display("Expected {} {}", if let Some(ch) = _0.chars().next() && "aeiou".contains(ch) { "an" } else { "a" }, _0 )]
-    InvalidToken(#[error(not(source))] &'static str),
+    #[display("Expected {} {}, got {_1}", if let Some(ch) = _0.chars().next() && "aeiou".contains(ch) { "an" } else { "a" }, _0 )]
+    InvalidToken(#[error(not(source))] &'static str, TokenKind),
 
     #[display("{}", MissingToken(*_0))]
     MissingToken(#[error(not(source))] usize),
@@ -55,7 +70,7 @@ pub enum ParseError {
 
 impl From<TryAsErr> for ParseError {
     fn from(value: TryAsErr) -> Self {
-        Self::InvalidToken(value.tried())
+        Self::InvalidToken(value.0, value.1)
     }
 }
 
@@ -91,6 +106,7 @@ impl Parser {
         while let Some(token) = self.peek() {
             let node = match token.kind() {
                 TokenKind::Define => self.parse_function()?,
+                TokenKind::Struct => self.parse_struct()?,
                 _ => todo!("{self:#?}"),
             };
 
@@ -112,6 +128,54 @@ impl Parser {
         self.next().ok_or(ParseError::MissingToken(0))
     }
 
+    fn parse_type(&mut self) -> Result<Type, ParseError> {
+        let mut name = String::new();
+
+        loop {
+            match self.peek_ok()?.kind() {
+                TokenKind::Identifier(ident) => {
+                    name.push_str(ident);
+                }
+                TokenKind::DoubleColon => {
+                    name.push_str("::");
+                }
+                // in a function, comma indicates the end of the type (no generics for now)
+                // in a declaration, equals is the indicator
+                TokenKind::Comma | TokenKind::Equals => break,
+                _ => unimplemented!(),
+            };
+
+            self.next();
+        }
+
+        if name.is_empty() {
+            return Err(ParseError::ExpectedType);
+        }
+
+        Ok(Type::new(name))
+    }
+
+    fn parse_struct(&mut self) -> Result<Node, ParseError> {
+        // skip struct keyword
+        self.next_ok()?;
+
+        let name = self.next_ok()?.into_kind().try_into_identifier()?;
+
+        self.next_ok()?.try_as_left_curly()?;
+
+        let fields = IndexMap::new();
+
+        loop {
+            let name = match self.next_ok()?.into_kind() {
+                TokenKind::Identifier(name) => name,
+                TokenKind::RightCurly => break,
+                tok => return Err(ParseError::InvalidToken("identifier or right curly", tok)),
+            };
+        }
+
+        Ok(Node::Struct(name, Struct { fields }))
+    }
+
     fn parse_function(&mut self) -> Result<Node, ParseError> {
         // advance past definition keyword
         self.next();
@@ -129,9 +193,10 @@ impl Parser {
             let param_name = match tok.into_kind() {
                 TokenKind::Identifier(ident) => ident,
                 TokenKind::RightParen => break,
-                _ => {
+                tok => {
                     return Err(ParseError::InvalidToken(
                         "right parentheis or next parameter",
+                        tok,
                     ));
                 }
             };
@@ -168,6 +233,7 @@ impl Parser {
                 TokenKind::Define => {
                     return Err(ParseError::InvalidToken(
                         "cannot define function inside function",
+                        TokenKind::Define,
                     ));
                 }
                 TokenKind::Identifier(_ident) => match self.peek_nth_ok(1)?.kind() {
@@ -232,45 +298,21 @@ impl Parser {
         Ok(FunctionNode::Expression(expr))
     }
 
-    fn parse_type(&mut self) -> Result<Type, ParseError> {
-        let mut name = String::new();
-
-        loop {
-            match self.next_ok()?.kind() {
-                TokenKind::Identifier(ident) => {
-                    name.push_str(&ident);
-                }
-                TokenKind::DoubleColon => {
-                    name.push_str("::");
-                }
-                // in a function, comma indicates the end of the type (no generics for now)
-                // in a declaration, equals is the indicator
-                TokenKind::Comma | TokenKind::Equals => break,
-                _ => unimplemented!(),
-            };
-        }
-
-        if name.is_empty() {
-            return Err(ParseError::ExpectedType);
-        }
-
-        Ok(Type::new(name))
-    }
-
     fn parse_declaration(&mut self) -> Result<FunctionNode, ParseError> {
         // skip declaration keyword
         self.next_ok()?;
 
         let name = self.next_ok()?.try_as_identifier()?.to_string();
 
-        let ty = match self.next_ok()?.kind() {
-            TokenKind::Colon => Some(self.parse_type()?),
+        let ty = match self.next_ok()?.into_kind() {
+            TokenKind::Colon => {
+                let ty = self.parse_type()?;
+                self.next_ok()?.into_kind().try_into_equals()?;
+                Some(ty)
+            }
             TokenKind::Equals => None,
-            _ => return Err(ParseError::InvalidToken("colon or equals")),
+            tok => return Err(ParseError::InvalidToken("colon or equals", tok)),
         };
-
-        // skip equals
-        self.next_ok()?.try_as_equals()?;
 
         // pop until semicolon
         let value = self.parse_expression(0)?;

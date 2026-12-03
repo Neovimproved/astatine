@@ -10,6 +10,6 @@ license.workspace = true
 proc-macro = true
 
 [dependencies]
-syn = "3.0.10"
+syn = { version = "3.0.10", features = ["full"] }
 quote = "1.0.47"
 proc-macro2 = "1.0.107"

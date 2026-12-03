@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use clap::Parser as ClapParser;
@@ -144,7 +145,7 @@ fn main() -> miette::Result<()> {
             let pos = match parser.peek() {
                 Some(token) => token.pos(),
                 None => {
-                    bail!("Failed to parse\n{err}at EOF");
+                    bail!("Failed to parse\n{err} (at EOF)");
                 }
             };
 
@@ -166,11 +167,22 @@ fn main() -> miette::Result<()> {
 
     let code = generator.generate().into_diagnostic()?;
 
-    if cfg!(debug_assertions) || args.asm {
-        file_writer.write(if_path.with_extension("asm"), |mut file| {
-            write!(file, "{}", dedent(&format!("{code:#?}"), dedent_by_2))
-        })?;
+    let asm_file = if_path.with_extension("asm");
+
+    file_writer.write(asm_file, |mut file| write!(file, "{code}"))?;
+
+    #[allow(rust_analyzer::inactive_code)]
+    #[cfg(not(debug_assertions))]
+    if !args.asm {
+        fs::remove_file(asm_file)
+            .into_diagnostic()
+            .wrap_err("Failed to remove assembly file")?;
     }
+
+    Command::new("nasm")
+        .arg("-felf64")
+        .arg("-o")
+        .arg(if_path.with_extension(""));
 
     Ok(())
 }

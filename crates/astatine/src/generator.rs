@@ -23,6 +23,9 @@ pub enum GenerationError {
 
     #[display("Function appeared twice")]
     DuplicateFunctionName(#[error(not(source))] String),
+
+    #[display("You have tried to declare the struct {_0} twice")]
+    DuplicateStructDeclaration(#[error(not(source))] String),
 }
 
 #[derive(Debug)]
@@ -33,6 +36,7 @@ pub struct Generator {
 impl Generator {
     pub fn try_new(ast: Vec<Node>) -> Result<Self, GenerationError> {
         let mut functions = IndexMap::new();
+        let mut structs = IndexMap::new();
 
         for node in ast {
             match node {
@@ -46,6 +50,14 @@ impl Generator {
                         }
                     }
                 }
+                Node::Struct(name, fields) => match structs.raw_entry_mut_v1().from_key(&name) {
+                    RawEntryMut::Occupied(raw_occupied_entry_mut) => {
+                        return Err(GenerationError::DuplicateStructDeclaration(name));
+                    }
+                    RawEntryMut::Vacant(raw_vacant_entry_mut) => {
+                        raw_vacant_entry_mut.insert(name, fields);
+                    }
+                },
             }
         }
 
@@ -84,7 +96,7 @@ impl Generator {
     }
 
     pub fn write_function_body(
-        mut acc: impl Write,
+        acc: &mut String,
         function: &Function,
     ) -> Result<(), GenerationError> {
         let mut stack = Vec::<usize>::new();
@@ -95,7 +107,7 @@ impl Generator {
         for node in &function.nodes {
             match node {
                 FunctionNode::Expression(expression) => {
-                    writeln!(acc, "Hello world")?;
+                    Generator::write_expression(acc, expression, "rax")?;
                 }
                 FunctionNode::Declaration { name, ty, value } => {}
             }

@@ -2,17 +2,12 @@ use std::{fmt::Display, ops::Deref};
 
 use astatine_derive::EnumTry;
 use derive_more::Display;
+use indexmap::IndexMap;
 
 use crate::operators::{InfixOperator, PostfixOperator, PrefixOperator};
 
 #[derive(Debug)]
-pub struct TryAsErr(&'static str);
-
-impl TryAsErr {
-    pub fn tried(&self) -> &'static str {
-        self.0
-    }
-}
+pub struct TryAsErr(pub &'static str, pub TokenKind);
 
 impl Display for TryAsErr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -26,7 +21,7 @@ impl Display for TryAsErr {
     }
 }
 
-#[derive(Debug, Display, EnumTry)]
+#[derive(Clone, Debug, Display, EnumTry)]
 #[error(TryAsErr)]
 pub enum TokenKind {
     /// let foo: int = 1;
@@ -147,6 +142,15 @@ pub enum TokenKind {
 
     /// let
     Let,
+
+    /// struct { ... }
+    Struct,
+}
+
+impl From<&TokenKind> for TokenKind {
+    fn from(value: &TokenKind) -> Self {
+        value.clone()
+    }
 }
 
 impl TokenKind {
@@ -156,6 +160,7 @@ impl TokenKind {
             "if" => Self::If,
             "else" => Self::Else,
             "let" => Self::Let,
+            "struct" => Self::Struct,
             _ => return None,
         };
 
@@ -253,9 +258,16 @@ pub struct Function {
 }
 
 #[derive(Debug)]
+pub struct Struct {
+    pub fields: IndexMap<String, Type>,
+}
+
+#[derive(Debug)]
 #[allow(dead_code)]
 pub enum Node {
     Function(String, Function),
+
+    Struct(String, Struct),
 }
 
 #[derive(Debug)]

@@ -119,7 +119,7 @@ impl<'a, I: Iterator<Item = Type> + Clone> VariantFieldParser<'a, I> {
             let body = quote! {
                 match self {
                     Self::#ident #variables => Ok(#return_values),
-                    _ => Err(#error_variant(#spaced_name)),
+                    kind => Err(#error_variant(#spaced_name, kind.into())),
                 }
             };
 
