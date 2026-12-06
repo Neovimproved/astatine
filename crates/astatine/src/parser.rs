@@ -163,7 +163,7 @@ impl Parser {
 
         self.next_ok()?.try_as_left_curly()?;
 
-        let fields = IndexMap::new();
+        let mut fields = IndexMap::new();
 
         loop {
             let name = match self.next_ok()?.into_kind() {
@@ -171,6 +171,18 @@ impl Parser {
                 TokenKind::RightCurly => break,
                 tok => return Err(ParseError::InvalidToken("identifier or right curly", tok)),
             };
+
+            self.next_ok()?.try_as_colon()?;
+
+            let ty = self.parse_type()?;
+
+            match self.next_ok()?.into_kind() {
+                TokenKind::Comma => {}
+                TokenKind::RightCurly => break,
+                tok => return Err(ParseError::InvalidToken("comma or right curly", tok)),
+            }
+
+            fields.insert(name, ty);
         }
 
         Ok(Node::Struct(name, Struct { fields }))
@@ -350,7 +362,7 @@ impl Parser {
             }
             TokenKind::RightParen => panic!("Unexpected right paren"),
             TokenKind::Semicolon => panic!("Unexpected semicolon"),
-            TokenKind::StringLiteral(lit) => Expression::StringLiteral(lit),
+            TokenKind::StringLiteral(s) => Expression::StringLiteral(s),
             kind => todo!("{kind:#?}"),
         };
 

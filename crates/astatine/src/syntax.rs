@@ -235,18 +235,16 @@ impl Deref for Token {
 
 #[derive(Debug)]
 #[allow(dead_code)]
-pub struct Type {
-    name: String,
-}
+pub struct Type(String);
 
 impl Type {
     pub fn new(name: String) -> Self {
-        Self { name }
+        Self(name)
     }
 
     #[allow(dead_code)]
     pub fn name(&self) -> &str {
-        &self.name
+        &self.0
     }
 }
 

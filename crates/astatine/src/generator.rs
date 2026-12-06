@@ -4,16 +4,15 @@
 
 use std::{
     collections::HashMap,
-    fmt::{self, Write},
+    fmt::{self, Debug, Display, Write},
 };
 
 use derive_more::{Display, Error, From};
-use indexmap::{
-    IndexMap,
-    map::{RawEntryApiV1, raw_entry_v1::RawEntryMut},
-};
+use indexmap::{IndexMap, map::Entry};
 
-use crate::syntax::{Expression, Function, FunctionNode, Node};
+use crate::syntax::{Expression, Function, FunctionNode};
+
+const RODATA_SECTION: &str = "rodata";
 
 #[derive(Debug, Display, Error, From)]
 pub enum GenerationError {
@@ -29,63 +28,130 @@ pub enum GenerationError {
 }
 
 #[derive(Debug)]
-pub struct Generator {
-    functions: IndexMap<String, Function>,
+struct RoDataSection {
+    // mapping the string
+    symbols: IndexMap<String, String>,
 }
 
-impl Generator {
-    pub fn try_new(ast: Vec<Node>) -> Result<Self, GenerationError> {
-        let mut functions = IndexMap::new();
-        let mut structs = IndexMap::new();
+enum RoStringState {
+    MidString,
+    Number,
+    None,
+}
 
-        for node in ast {
-            match node {
-                Node::Function(name, function) => {
-                    match functions.raw_entry_mut_v1().from_key(&name) {
-                        RawEntryMut::Occupied(_) => {
-                            return Err(GenerationError::DuplicateFunctionName(name));
-                        }
-                        RawEntryMut::Vacant(raw_vacant_entry_mut) => {
-                            raw_vacant_entry_mut.insert(name, function);
-                        }
+impl Display for RoDataSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (string, name) in &self.symbols {
+            write!(f, "{name} db ")?;
+
+            let mut state = RoStringState::None;
+
+            for ch in string.chars() {
+                match ch {
+                    '\x00'..='\x1F' => {
+                        match state {
+                            RoStringState::MidString => write!(f, "\", {}", ch as u8),
+                            RoStringState::Number => write!(f, ", {}", ch as u8),
+                            RoStringState::None => write!(f, "{}", ch as u8),
+                        }?;
+
+                        state = RoStringState::Number;
+                    }
+                    _ => {
+                        match state {
+                            RoStringState::MidString => write!(f, "{ch}"),
+                            RoStringState::Number => write!(f, ", \"{ch}"),
+                            RoStringState::None => write!(f, "\"{ch}"),
+                        }?;
+
+                        state = RoStringState::MidString;
                     }
                 }
-                Node::Struct(name, fields) => match structs.raw_entry_mut_v1().from_key(&name) {
-                    RawEntryMut::Occupied(raw_occupied_entry_mut) => {
-                        return Err(GenerationError::DuplicateStructDeclaration(name));
-                    }
-                    RawEntryMut::Vacant(raw_vacant_entry_mut) => {
-                        raw_vacant_entry_mut.insert(name, fields);
-                    }
-                },
             }
+
+            match state {
+                RoStringState::MidString => writeln!(f, "\""),
+                RoStringState::Number => writeln!(f),
+                RoStringState::None => writeln!(f, "\"\""),
+            }?;
         }
 
-        Ok(Self { functions })
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct DataSection {}
+
+#[derive(Debug)]
+struct BssSection {}
+
+#[derive(Debug)]
+struct TextSection {
+    accumulator: String,
+}
+
+#[derive(Debug)]
+pub struct GeneratorState {
+    rodata: RoDataSection,
+    data: DataSection,
+    bss: BssSection,
+    text: TextSection,
+}
+
+impl GeneratorState {
+    pub fn new() -> Self {
+        Self {
+            rodata: RoDataSection {
+                symbols: IndexMap::new(),
+            },
+            data: DataSection {},
+            bss: BssSection {},
+            text: TextSection {
+                accumulator: String::new(),
+            },
+        }
     }
 
-    #[allow(dead_code)]
+    fn get_rodata(&mut self, s: String) -> &str {
+        let length = self.rodata.symbols.len();
+
+        match self.rodata.symbols.entry(s) {
+            Entry::Occupied(occupied_entry) => occupied_entry.into_mut(),
+            Entry::Vacant(vacant_entry) => vacant_entry.insert(format!("string{length}")),
+        }
+    }
+
     pub fn write_expression(
+        &mut self,
         acc: &mut String,
         expr: &Expression,
-        _register: &str,
+        register: &str,
     ) -> Result<(), GenerationError> {
         match expr {
             Expression::Call { target, args: _ } => match &**target {
                 Expression::Call { .. } => todo!("You..."),
                 Expression::Identifier(ident) => {
                     writeln!(acc, "call {ident}")?;
+                    writeln!(acc, "push rax")?;
                 }
                 _ => todo!(),
             },
-            // Expression::CharLiteral(_) => todo!(),
-            // Expression::FloatLiteral(_) => todo!(),
+            Expression::CharLiteral(ch) => {
+                writeln!(acc, "mov rax, {}", *ch as u8)?;
+                writeln!(acc, "push rax")?;
+            }
+            Expression::FloatLiteral(float) => {
+                writeln!(acc, "mov {register} {float}")?;
+                writeln!(acc, "push {register}")?;
+            }
             // Expression::Identifier(_) => todo!(),
             // Expression::Index { target, index } => todo!(),
-            // Expression::IntegerLiteral(_) => todo!(),
-            // Expression::CharLiteral(_) => todo!(),
-            // Expression::FloatLiteral(_) => todo!(),
-            // Expression::StringLiteral(_) => todo!(),
+            Expression::IntegerLiteral(num) => {
+                writeln!(acc, "mov rax, {num}")?;
+                writeln!(acc, "push rax")?;
+            }
+            Expression::StringLiteral(s) => {}
             // Expression::InfixOp { lhs, op, rhs } => todo!(),
             // Expression::PrefixOp { op, expr } => todo!(),
             // Expression::PostfixOp { expr, op } => todo!(),
@@ -96,6 +162,7 @@ impl Generator {
     }
 
     pub fn write_function_body(
+        &mut self,
         acc: &mut String,
         function: &Function,
     ) -> Result<(), GenerationError> {
@@ -107,7 +174,7 @@ impl Generator {
         for node in &function.nodes {
             match node {
                 FunctionNode::Expression(expression) => {
-                    Generator::write_expression(acc, expression, "rax")?;
+                    self.write_expression(acc, expression, "rax")?;
                 }
                 FunctionNode::Declaration { name, ty, value } => {}
             }
@@ -119,14 +186,54 @@ impl Generator {
     }
 
     pub fn generate(&mut self) -> Result<String, GenerationError> {
-        let mut output = String::new();
+        let mut text = String::new();
 
-        for (name, func) in &self.functions {
-            writeln!(output, "{name}:")?;
-            Generator::write_function_body(&mut output, func)?;
-            writeln!(output, "ret\n")?;
+        writeln!(text)?;
+
+        let thing = IndexMap::<String, Function>::new();
+
+        for (name, func) in thing {
+            writeln!(text, "{name}:")?;
+            self.write_function_body(&mut text, &func)?;
+            writeln!(text)?;
         }
 
-        Ok(output)
+        writeln!(
+            text,
+            r#"
+global _start:
+
+_start:
+call main
+mov rdi, rax
+mov rax, 60
+syscall
+            "#
+        )?;
+
+        Ok(text)
+    }
+}
+
+impl Default for GeneratorState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn rodata_test() {
+        let data = RoDataSection {
+            symbols: IndexMap::from(
+                [("Ted\nbundy", "favorite_serial_killer")]
+                    .map(|(a, b)| (a.to_string(), b.to_string())),
+            ),
+        };
+
+        panic!("{data}");
     }
 }

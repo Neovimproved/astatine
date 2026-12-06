@@ -21,7 +21,7 @@ use cli::Cli;
 use miette::{Context, IntoDiagnostic, bail};
 use soft_canonicalize::soft_canonicalize;
 
-use crate::{generator::Generator, lexer::Lexer, parser::Parser, span::to_coordinates};
+use crate::{generator::GeneratorState, lexer::Lexer, parser::Parser, span::to_coordinates};
 
 struct FileWriter {
     relative_path: String,
@@ -161,9 +161,7 @@ fn main() -> miette::Result<()> {
         })?;
     }
 
-    let mut generator = Generator::try_new(ast)
-        .into_diagnostic()
-        .wrap_err("Failed to create generator")?;
+    let mut generator = GeneratorState::new();
 
     let code = generator.generate().into_diagnostic()?;
 
