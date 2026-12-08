@@ -3,10 +3,16 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+
+    crane.url = "github:ipetkov/crane";
   };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      crane,
+    }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [
@@ -21,14 +27,29 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+
+          craneLib = crane.mkLib pkgs;
+          src = craneLib.cleanCargoSource ./.;
+
+          commonArgs = {
+            inherit src;
+            strictDeps = true;
+
+            buildInputs = [ ];
+          };
+
+          cargoArtifacts = craneLib.buildDepsOnly commonArgs;
         in
         {
-          default = pkgs.rustPlatform.buildRustPackage {
-            pname = "astatine";
-            version = "0.1.0";
-            cargoLock.lockFile = ./Cargo.lock;
-            src = pkgs.lib.cleanSource ./.;
-          };
+          default = craneLib.buildPackage (
+            commonArgs
+            // {
+              pname = "astatine";
+              inherit (craneLib.crateNameFromCargoToml { inherit src; }) version;
+              inherit src;
+              inherit cargoArtifacts;
+            }
+          );
         }
       );
 
@@ -39,6 +60,8 @@
         in
         {
           default = pkgs.mkShell {
+            checks = self.checks.${system};
+
             inputsFrom = [ self.packages.${system}.default ];
 
             nativeBuildInputs = with pkgs; [
