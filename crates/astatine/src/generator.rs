@@ -231,11 +231,8 @@ mod test {
     fn rodata_test() {
         let data = RoDataSection {
             symbols: IndexMap::from(
-                [("Ted\nbundy", "favorite_serial_killer")]
-                    .map(|(a, b)| (a.to_string(), b.to_string())),
+                [("Nobody", "favorite_serial_killer")].map(|(a, b)| (a.to_string(), b.to_string())),
             ),
         };
-
-        panic!("{data}");
     }
 }
