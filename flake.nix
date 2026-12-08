@@ -39,6 +39,7 @@
           };
 
           cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+
         in
         {
           default = craneLib.buildPackage (
@@ -46,7 +47,15 @@
             // {
               pname = "astatine";
               inherit (craneLib.crateNameFromCargoToml { inherit src; }) version;
-              inherit src;
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./Cargo.toml
+                  ./Cargo.lock
+                  (craneLib.fileset.commonCargoSources ./crates/astatine-derive)
+                  (craneLib.fileset.commonCargoSources ./crates/astatine)
+                ];
+              };
               inherit cargoArtifacts;
             }
           );
@@ -60,7 +69,7 @@
         in
         {
           default = pkgs.mkShell {
-            checks = self.checks.${system};
+            # checks = self.checks.${system};
 
             inputsFrom = [ self.packages.${system}.default ];
 

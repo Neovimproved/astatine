@@ -1,7 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+metadata.crane.name = "astatine"
 
 [workspace.package]
 repository = "https://github.com/Neovimproved/astatine"
 license = "MIT"
+version = "0.1.1"
+pname = "workspace"
