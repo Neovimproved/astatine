@@ -1,5 +1,7 @@
 use std::{
+    borrow::Cow,
     error::Error,
+    fmt::Display,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -20,8 +22,12 @@ mod syntax;
 use cli::Cli;
 use miette::{Context, IntoDiagnostic, bail};
 use soft_canonicalize::soft_canonicalize;
+use tempfile::TempDir;
 
-use crate::{generator::GeneratorState, lexer::Lexer, parser::Parser, span::to_coordinates};
+use crate::{
+    analyzer::Analyzer, generator::GeneratorState, lexer::Lexer, parser::Parser,
+    span::to_coordinates,
+};
 
 struct FileWriter {
     relative_path: String,
@@ -105,6 +111,31 @@ fn dedent(s: &str, mut f: impl FnMut(usize) -> usize) -> String {
     buf
 }
 
+enum PathOrTemp {
+    Path(PathBuf),
+    Temp(TempDir),
+}
+
+impl PathOrTemp {
+    fn path(&self) -> Cow<'_, Path> {
+        match self {
+            Self::Path(path_buf) => Cow::Borrowed(path_buf),
+            Self::Temp(named_temp_file) => Cow::Owned(named_temp_file.path().join("main.asm")),
+        }
+    }
+}
+
+struct Code(Option<i32>);
+
+impl Display for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(code) => write!(f, "{code}"),
+            None => write!(f, "none"),
+        }
+    }
+}
+
 fn main() -> miette::Result<()> {
     let args = Cli::parse();
 
@@ -161,26 +192,64 @@ fn main() -> miette::Result<()> {
         })?;
     }
 
+    let analyzer = Analyzer::try_from(ast)
+        .into_diagnostic()
+        .wrap_err("Failed to initialize analyzer")?;
+
     let mut generator = GeneratorState::new();
 
-    let code = generator.generate().into_diagnostic()?;
+    let code = generator.generate(analyzer).into_diagnostic()?;
 
-    let asm_file = if_path.with_extension("asm");
+    let asm_file = if cfg!(debug_assertions) || args.asm {
+        PathOrTemp::Path(if_path.with_extension("asm"))
+    } else {
+        PathOrTemp::Temp(
+            TempDir::new()
+                .into_diagnostic()
+                .wrap_err("Failed to create temporary directory")?,
+        )
+    };
 
-    file_writer.write(asm_file, |mut file| write!(file, "{code}"))?;
+    let asm_file_path = asm_file.path();
 
-    #[allow(rust_analyzer::inactive_code)]
-    #[cfg(not(debug_assertions))]
-    if !args.asm {
-        fs::remove_file(asm_file)
+    file_writer.write(&asm_file_path, |mut file| write!(file, "{code}"))?;
+
+    let object_file_path = asm_file_path.with_extension("-o");
+
+    let nasm_output = Command::new("nasm")
+        .arg("-felf64")
+        .arg(asm_file_path.as_os_str())
+        .arg("-o")
+        .arg(&object_file_path)
+        .output()
+        .into_diagnostic()
+        .wrap_err("Failed to execute nasm")?;
+
+    if !nasm_output.status.success() {
+        io::stderr()
+            .write_all(&nasm_output.stderr)
             .into_diagnostic()
-            .wrap_err("Failed to remove assembly file")?;
+            .wrap_err("Failed to report nasm stderr")?;
+
+        bail!("Nasm exited with code {}", Code(nasm_output.status.code()));
     }
 
-    Command::new("nasm")
-        .arg("-felf64")
+    let ld_output = Command::new("ld")
+        .arg(&object_file_path)
         .arg("-o")
-        .arg(if_path.with_extension(""));
+        .arg(if_path.with_extension(""))
+        .output()
+        .into_diagnostic()
+        .wrap_err("Failed to execute ld")?;
+
+    if !ld_output.status.success() {
+        io::stderr()
+            .write_all(&ld_output.stderr)
+            .into_diagnostic()
+            .wrap_err("Failed to report ld stderr")?;
+
+        bail!("Ld executed with code {}", Code(ld_output.status.code()));
+    }
 
     Ok(())
 }

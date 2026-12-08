@@ -7,9 +7,9 @@ use indexmap::{
 use crate::syntax::{Function, Node, Struct};
 
 #[derive(Debug)]
-struct Analyzer {
-    functions: IndexMap<String, Function>,
-    structs: IndexMap<String, Struct>,
+pub struct Analyzer {
+    pub functions: IndexMap<String, Function>,
+    pub structs: IndexMap<String, Struct>,
 }
 
 #[derive(Debug, Display, Error)]

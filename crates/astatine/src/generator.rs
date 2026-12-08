@@ -10,7 +10,10 @@ use std::{
 use derive_more::{Display, Error, From};
 use indexmap::{IndexMap, map::Entry};
 
-use crate::syntax::{Expression, Function, FunctionNode};
+use crate::{
+    analyzer::Analyzer,
+    syntax::{Expression, Function, FunctionNode},
+};
 
 const RODATA_SECTION: &str = "rodata";
 
@@ -169,7 +172,9 @@ impl GeneratorState {
         let mut stack = Vec::<usize>::new();
 
         // links to the stack index
-        let mut variables = HashMap::<String, usize>::new();
+        let mut variables = IndexMap::<String, usize>::new();
+
+        let mut identifiers = IndexMap::<String, Expression>::new();
 
         for node in &function.nodes {
             match node {
@@ -185,14 +190,11 @@ impl GeneratorState {
         Ok(())
     }
 
-    pub fn generate(&mut self) -> Result<String, GenerationError> {
+    pub fn generate(&mut self, analyzer: Analyzer) -> Result<String, GenerationError> {
         let mut text = String::new();
-
         writeln!(text)?;
 
-        let thing = IndexMap::<String, Function>::new();
-
-        for (name, func) in thing {
+        for (name, func) in analyzer.functions {
             writeln!(text, "{name}:")?;
             self.write_function_body(&mut text, &func)?;
             writeln!(text)?;
